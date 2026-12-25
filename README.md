@@ -8,9 +8,9 @@
 
 [**⬇ 下载安装包**](https://github.com/lvdoushacc/xiaoxiao-link/releases/latest) · Windows 10 / 11（64 位）
 
-<img src="docs/home.png" width="240" alt="主界面，手机已连接">&nbsp;&nbsp;
-<img src="docs/home-dark.png" width="240" alt="深色主界面">&nbsp;&nbsp;
-<img src="docs/phone.png" width="229" alt="手机上的传文件网页">
+<img src="docs/home.png" width="32%" alt="主界面，手机已连接">&nbsp;
+<img src="docs/home-dark.png" width="32%" alt="深色主界面">&nbsp;
+<img src="docs/phone.png" width="30.5%" alt="手机上的传文件网页">
 
 </div>
 
