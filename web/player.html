@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#cbe6f7">
+<title>小小互联播放器</title>
+<link rel="icon" href="/logo.svg">
+<style>
+  /* 颜色、字号、按钮大小都和手机网页（index.html）一样 */
+  :root { color-scheme:light; --sky:#cbe6f7; --cloud:#e6f4fc; --ink:#1c1c1e; --paper:#fff; --roof:#58a6da; --screen:#62b4ea; --soft:#3f5a6b;
+    --card:#fff; --accent:#1c74ad; --ease:cubic-bezier(.32,.72,0,1); }
+  :root[data-theme="dark"] { color-scheme:dark; --sky:#17364b; --cloud:#1f435b; --ink:#e4f1f9; --paper:#10222f; --screen:#4a9bd0; --soft:#a9c4d5; --card:#1a252d; --accent:#6fbdf0; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#000; color:#fff; user-select:none; cursor:default;
+               font:17px/1.35 "SF Pro Text","Microsoft YaHei UI","PingFang SC",sans-serif; }
+  button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:default; }
+  svg { display:block; }
+  :focus-visible { outline:3px solid var(--roof); outline-offset:3px; }
+  video { position:fixed; inset:0; width:100%; height:100%; object-fit:contain; }
+
+  /* 没在放视频时：住着小电脑的房子 */
+  .scene { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center;
+           background:var(--sky); color:var(--ink); opacity:0; visibility:hidden; transition:opacity .35s, visibility 0s .35s; }
+  .scene.show { opacity:1; visibility:visible; transition:opacity .35s; }
+  .art { flex:0 1 230px; min-height:90px; width:100%; overflow:visible; }
+  .art .face { opacity:0; transition:opacity .3s; }
+  .scene[data-s=wait] .f-wait, .scene[data-s=load] .f-wait, .scene[data-s=ok] .f-ok, .scene[data-s=bad] .f-bad { opacity:1; }
+  .scene[data-s=load] .wave { animation:wave 1.4s infinite; } .scene[data-s=load] .w2 { animation-delay:.22s; }
+  @keyframes wave { 0% { opacity:.1; } 35%,100% { opacity:1; } }
+  h1 { margin:22px 0 0; font-size:30px; line-height:1.3; font-weight:700; }
+  .scene p { margin:4px 0 0; max-width:min(560px,100%); color:var(--soft); overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
+  .pill { height:50px; padding:0 28px; border-radius:16px; background:var(--accent); color:var(--card); font-weight:600; transition:transform .4s var(--ease), opacity .3s; }
+  .pill:active { transform:scale(.97); opacity:.75; transition-duration:.12s; }
+  .scene .pill { margin-top:20px; }
+  #unmute { position:fixed; left:50%; top:84px; translate:-50% 0; background:#fff; color:#1c1c1e; }
+
+  /* 放视频时：像 iPhone 播放器，鼠标一动就出来，停一会儿就收起 */
+  .ui { position:fixed; inset:0; display:flex; flex-direction:column; justify-content:space-between; opacity:0; visibility:hidden; transition:opacity .3s, visibility 0s .3s;
+        background:linear-gradient(rgba(0,0,0,.6), transparent 26%, transparent 62%, rgba(0,0,0,.7)); }
+  .ui.show { opacity:1; visibility:visible; transition:opacity .2s; }
+  body.quiet { cursor:none; }
+  .head, .foot { display:flex; align-items:center; gap:14px; padding:18px 22px; }
+  .head span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+  .mid { position:absolute; left:50%; top:50%; translate:-50% -50%; display:flex; align-items:center; gap:36px; }
+  .ib { flex:none; width:44px; height:44px; border-radius:50%; display:grid; place-items:center; transition:transform .4s var(--ease), background .2s; }
+  .ib:hover { background:rgba(255,255,255,.18); }
+  .ib:active { transform:scale(.88); transition-duration:.12s; }
+  .ib svg { width:26px; height:26px; fill:none; stroke:#fff; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+  .mid .ib { width:58px; height:58px; background:rgba(20,34,44,.5); } .mid .ib:hover { background:rgba(20,34,44,.75); }
+  .mid .ib svg { width:34px; height:34px; }
+  .mid #play { width:80px; height:80px; } .mid #play svg { width:42px; height:42px; fill:#fff; }
+  .mid text { font-size:7.5px; font-weight:700; fill:#fff; stroke:none; }
+  .foot { padding-bottom:20px; }
+  .time { flex:none; min-width:48px; font-size:15px; font-variant-numeric:tabular-nums; text-align:center; }
+  input[type=range] { --p:0%; appearance:none; height:44px; margin:0; background:none; cursor:default; }
+  input[type=range]::-webkit-slider-runnable-track { height:7px; border-radius:9px; background:linear-gradient(90deg, #62b4ea var(--p), rgba(255,255,255,.35) var(--p)); }
+  input[type=range]::-webkit-slider-thumb { appearance:none; width:20px; height:20px; margin-top:-6.5px; border-radius:50%; background:#fff; box-shadow:0 2px 6px rgba(0,0,0,.35); transition:transform .3s var(--ease); }
+  input[type=range]:active::-webkit-slider-thumb { transform:scale(1.25); }
+  #seek { flex:1; min-width:60px; } #vol { flex:none; width:110px; margin-left:-8px; }
+  @media (max-width:560px) { #vol { display:none; } .mid { gap:20px; } }
+
+  .spin { position:fixed; left:50%; top:50%; width:46px; height:46px; margin:-23px; animation:spin .8s steps(8) infinite; pointer-events:none; }
+  .spin path { stroke:#fff; stroke-width:2.2; stroke-linecap:round; }
+  @keyframes spin { to { transform:rotate(1turn); } }
+  @media (prefers-reduced-motion:reduce) { * { animation:none !important; transition:none !important; } }
+</style>
+</head>
+<body>
+<video id="v" playsinline></video>
+<svg class="spin" id="spin" viewBox="0 0 24 24" hidden></svg>
+
+<div class="ui" id="ui">
+  <div class="head"><span id="title"></span>
+    <button class="ib" id="full" aria-label="全屏" title="全屏（F）"><svg viewBox="0 0 24 24"><path id="fullp"/></svg></button></div>
+  <div class="mid" id="mid">
+    <button class="ib" id="back" aria-label="后退 10 秒" title="后退 10 秒（←）"><svg viewBox="0 0 24 24"><path d="M12 4.5a8 8 0 1 1-7.5 5.2M12 1.5 8.8 4.5 12 7.5"/><text x="12" y="15.2" text-anchor="middle">10</text></svg></button>
+    <button class="ib" id="play" aria-label="播放"><svg viewBox="0 0 24 24"><path id="playp"/></svg></button>
+    <button class="ib" id="fwd" aria-label="前进 10 秒" title="前进 10 秒（→）"><svg viewBox="0 0 24 24"><path d="M12 4.5a8 8 0 1 0 7.5 5.2M12 1.5l3.2 3L12 7.5"/><text x="12" y="15.2" text-anchor="middle">10</text></svg></button>
+  </div>
+  <div class="foot">
+    <span class="time" id="now">0:00</span>
+    <input type="range" id="seek" min="0" max="1000" step="any" value="0" aria-label="播放进度">
+    <span class="time" id="total">0:00</span>
+    <button class="ib" id="mute" aria-label="静音" title="静音（M）"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="#fff"/><path id="mutep"/></svg></button>
+    <input type="range" id="vol" min="0" max="100" value="80" aria-label="音量">
+  </div>
+</div>
+<button class="pill" id="unmute" hidden>点这里打开声音</button>
+
+<div class="scene show" id="scene" data-s="wait" role="status">
+  <svg class="art" viewBox="0 -15 368 187" aria-hidden="true">
+    <g fill="var(--cloud)"><path d="M-2 74a13 13 0 0 1 3-25.7 19 19 0 0 1 36-3 15 15 0 0 1 9 28.7z"/><path d="M318 48a10 10 0 0 1 2-19.8 15 15 0 0 1 28-2 12 12 0 0 1 7 21.8z"/></g>
+    <g fill="none" stroke="var(--roof)" stroke-linecap="round" stroke-width="5"><path class="wave" d="M235 10a13 13 0 0 1 18 0"/><path class="wave w2" d="M227 0a25 25 0 0 1 34 0" stroke-opacity=".55"/></g>
+    <rect x="235" y="19" width="18" height="34" rx="4" fill="var(--roof)"/>
+    <path d="M80 68 184 9l104 59" fill="none" stroke="var(--roof)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="112" y="78" width="112" height="74" rx="13" fill="var(--paper)" stroke="var(--ink)" stroke-width="8"/>
+    <g class="face f-wait" fill="var(--ink)"><ellipse cx="150" cy="110" rx="4.5" ry="6"/><ellipse cx="180" cy="110" rx="4.5" ry="6"/><path d="M158 123q7 6 14 0" fill="none" stroke="var(--ink)" stroke-width="4.5" stroke-linecap="round"/></g>
+    <g class="face f-ok" fill="none" stroke="var(--ink)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><path d="M144 112q5.5-7 11 0M175 112q5.5-7 11 0M157.5 122q7.5 8 15 0"/></g>
+    <g class="face f-bad" fill="var(--ink)"><ellipse cx="150" cy="111" rx="4.5" ry="6"/><ellipse cx="180" cy="111" rx="4.5" ry="6"/><path d="M158 128q7-6 14 0" fill="none" stroke="var(--ink)" stroke-width="4.5" stroke-linecap="round"/></g>
+    <rect x="90" y="158" width="140" height="13" rx="6.5" fill="var(--ink)"/>
+    <rect x="223" y="78" width="66" height="102" rx="19" fill="var(--sky)"/>
+    <rect x="231" y="86" width="50" height="82" rx="13" fill="var(--screen)" stroke="var(--ink)" stroke-width="8"/><path d="M250 117v20l16-10z" fill="#fff" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
+  </svg>
+  <h1 id="big">等手机投屏</h1><p id="small">在抖音、B站里点「投屏」，选「小小互联」</p>
+  <button class="pill" id="again" hidden>再看一遍</button>
+</div>
+
+<script src="vendor/hls.min.js"></script>
+<script>
+const $ = id => document.getElementById(id), v = $('v');
+$('spin').innerHTML = [...Array(8)].map((_, i) => `<path d="M12 2.5v5" transform="rotate(${i * 45} 12 12)" opacity="${(.2 + i * .11).toFixed(2)}"/>`).join('');
+let cur = { uri_seq: -1, seek_seq: 0 }, hls = null, triedHls = false, forcedMute = false, lastError = '';
+let epoch = 0, pending = 0, seeking = false, voling = false, idle = 0, endTold = false;
+
+// ---------- 画面：小房子 或 视频 ----------
+function scene(s, big, small) {  // 不传就是收起小房子，露出视频
+  if (s === 'bad') lastError = small || big;
+  const el = $('scene'); el.classList.toggle('show', !!s);
+  if (s) { el.dataset.s = s; $('big').textContent = big; $('small').textContent = small || ''; $('ui').classList.remove('show'); $('spin').hidden = true; }
+  $('again').hidden = s !== 'ok';
+  document.body.classList.toggle('quiet', false);
+  document.querySelector('meta[name=theme-color]').content = s ? getComputedStyle(document.documentElement).getPropertyValue('--sky').trim() : '#000000';  // 窗口标题栏的颜色
+}
+const waiting = () => scene('wait', '等手机投屏', '在抖音、B站里点「投屏」，选「小小互联」');
+const watching = () => !$('scene').classList.contains('show');
+
+function wake() {  // 露出按钮，过一会儿自己收起；暂停时一直留着
+  clearTimeout(idle); if (!watching()) return;
+  $('ui').classList.add('show'); document.body.classList.remove('quiet');
+  idle = setTimeout(() => { if (v.paused || seeking || voling || $('ui').querySelector(':focus-visible')) return wake(); $('ui').classList.remove('show'); document.body.classList.toggle('quiet', watching()); }, 2600);
+}
+
+// ---------- 视频 ----------
+function stopHls() { if (hls) { hls.destroy(); hls = null; } }
+function load(st) {
+  stopHls(); triedHls = false; forcedMute = false; lastError = ''; $('unmute').hidden = true;
+  v.removeAttribute('src'); v.load();
+  if (!st.uri) return waiting();
+  $('title').textContent = st.title || ''; scene('load', '正在打开', st.title);
+  if (st.kind === 'hls') useHls(st.src); else v.src = st.src;
+  applyWant(st);
+}
+function useHls(src) {
+  triedHls = true; stopHls();
+  if (window.Hls && Hls.isSupported()) {
+    hls = new Hls({ maxBufferLength: 30 });
+    hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) scene('bad', '放不出来', '视频地址打不开（' + d.details + '）'); });
+    hls.loadSource(src); hls.attachMedia(v);
+  } else v.src = src;
+}
+v.addEventListener('error', () => {
+  if (!v.getAttribute('src')) return;  // 换视频时清空地址，不算出错
+  if (!triedHls && cur.src) { useHls(cur.src); applyWant(cur); return; }  // 不是普通视频文件，按 m3u8 再试一次
+  scene('bad', '放不出来', '这个视频格式或地址播放不了');
+});
+v.addEventListener('ended', () => { scene('ok', '放完了', cur.title); report(); });
+v.addEventListener('playing', () => { endTold = false; $('spin').hidden = true; $('mid').hidden = false; if (!watching()) { scene(); wake(); } });
+v.addEventListener('loadeddata', () => { if (cur.want === 'PAUSED_PLAYBACK') { scene(); wake(); } });
+v.addEventListener('waiting', () => { if (cur.want === 'PLAYING' && watching()) { $('spin').hidden = false; $('mid').hidden = true; } });
+v.addEventListener('pause', () => { $('spin').hidden = true; $('mid').hidden = false; });
+
+async function applyWant(st) {
+  v.volume = Math.max(0, Math.min(1, (st.volume ?? 80) / 100));
+  if (!forcedMute) v.muted = !!st.mute;
+  if (st.want === 'PLAYING' && v.paused && !v.ended) {  // 刚放完、还没来得及告诉手机时，别又从头放
+    try { await v.play(); }
+    catch (e) {
+      if (e.name === 'NotAllowedError') {  // 浏览器不让自动带声音播放：先静音播，提示点一下开声音
+        forcedMute = true; v.muted = true; $('unmute').hidden = false;
+        try { await v.play(); } catch (_) {}
+      }
+    }
+  } else if (st.want === 'PAUSED_PLAYBACK' && !v.paused) v.pause();
+  else if (st.want === 'STOPPED') {
+    if (!v.paused) v.pause();
+    if (cur.uri && watching()) v.ended ? scene('ok', '放完了', st.title) : scene('wait', '已停止', st.title);
+  }
+}
+
+// ---------- 电脑上的按钮：同时告诉手机，不然半秒后又会被手机那边的状态改回去 ----------
+async function control(body) {
+  epoch++; pending++; Object.assign(cur, body); applyWant(cur); paint();
+  try { await fetch('/api/player/control', { method: 'POST', headers: { 'X-App': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch (_) {}
+  pending--; epoch++;
+}
+const toggle = () => { if (watching()) { control({ want: v.paused ? 'PLAYING' : 'PAUSED_PLAYBACK' }); wake(); } };
+const jump = d => { if (watching() && isFinite(v.duration)) { v.currentTime = Math.max(0, Math.min(v.duration - .1, v.currentTime + d)); paint(); wake(); } };
+const setVol = n => { n = Math.max(0, Math.min(100, Math.round(n))); openSound(); control({ volume: n, mute: false }); wake(); };
+const openSound = () => { forcedMute = false; $('unmute').hidden = true; };
+const flipMute = () => { const m = !v.muted; openSound(); control({ mute: m }); wake(); };
+const flipFull = () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); };
+$('play').onclick = toggle; $('back').onclick = () => jump(-10); $('fwd').onclick = () => jump(10);
+$('mute').onclick = flipMute; $('full').onclick = flipFull;
+$('unmute').onclick = () => { openSound(); control({ mute: false }); };
+$('again').onclick = () => { v.currentTime = 0; scene('load', '正在打开', cur.title); control({ want: 'PLAYING' }); };
+$('seek').oninput = () => { seeking = true; paint(); };
+$('seek').onchange = () => { if (isFinite(v.duration)) v.currentTime = $('seek').value / 1000 * v.duration; seeking = false; paint(); };
+$('vol').oninput = () => { voling = true; openSound(); v.muted = false; v.volume = $('vol').value / 100; paint(); };
+$('vol').onchange = () => { voling = false; setVol(+$('vol').value); };
+let clickT = 0;  // 点一下画面：播放/暂停；点两下：全屏
+$('ui').onclick = v.onclick = e => { if (e.target !== $('ui') && e.target !== v) return; clearTimeout(clickT); if (e.detail > 1) flipFull(); else clickT = setTimeout(toggle, 220); };
+addEventListener('mousemove', wake);
+document.documentElement.addEventListener('mouseleave', () => { if (!v.paused && !seeking && !voling) $('ui').classList.remove('show'); });
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === ' ' && e.target.tagName === 'BUTTON') return;
+  const f = { ' ': toggle, ArrowLeft: () => jump(-10), ArrowRight: () => jump(10), ArrowUp: () => setVol(v.volume * 100 + 5), ArrowDown: () => setVol(v.volume * 100 - 5), f: flipFull, m: flipMute }[e.key.length > 1 ? e.key : e.key.toLowerCase()];
+  if (f) { e.preventDefault(); f(); }
+});
+
+const clock = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = n => String(n).padStart(2, '0'); return (h ? h + ':' + p(m) : m) + ':' + p(s % 60); };
+function paint() {
+  const live = !isFinite(v.duration), len = live ? 0 : v.duration || 0;
+  if (!seeking) $('seek').value = len ? v.currentTime / len * 1000 : 0;
+  $('seek').style.setProperty('--p', $('seek').value / 10 + '%'); $('seek').disabled = !len;
+  $('now').textContent = clock(seeking ? $('seek').value / 1000 * len : v.currentTime);
+  $('total').textContent = v.duration === Infinity ? '直播' : clock(len);
+  if (!voling) $('vol').value = v.muted ? 0 : v.volume * 100;
+  $('vol').style.setProperty('--p', $('vol').value + '%');
+  const quiet = v.muted || !v.volume;
+  $('mutep').setAttribute('d', quiet ? 'M16 9.5l5 5M21 9.5l-5 5' : 'M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11'); $('mute').setAttribute('aria-label', quiet ? '打开声音' : '静音');
+  $('playp').setAttribute('d', v.paused ? 'M8 5v14l11-7z' : 'M8.5 5.5v13M15.5 5.5v13'); $('playp').setAttribute('stroke-width', v.paused ? 2.2 : 4);
+  $('play').setAttribute('aria-label', v.paused ? '播放' : '暂停');
+  $('fullp').setAttribute('d', document.fullscreenElement ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5');
+}
+['timeupdate', 'durationchange', 'volumechange', 'play', 'pause', 'seeked'].forEach(n => v.addEventListener(n, paint));
+document.addEventListener('fullscreenchange', paint);
+paint(); scene('wait', $('big').textContent, $('small').textContent);
+
+// ---------- 和手机同步 ----------
+async function tick() {
+  const e = epoch; let st;
+  try { st = await (await fetch('/api/player', { cache: 'no-store' })).json(); } catch (_) { return; }
+  if (pending || voling || e !== epoch) return;  // 电脑上刚按过按钮，这份状态已经旧了
+  if (st.uri_seq !== cur.uri_seq) { cur = { ...st, seek_seq: st.seek_seq }; load(st); return; }
+  if (st.seek_seq !== cur.seek_seq && isFinite(st.seek_to)) { try { v.currentTime = st.seek_to; } catch (_) {} }
+  if (v.ended && cur.want !== 'PLAYING' && st.want === 'PLAYING') { v.currentTime = 0; scene('load', '正在打开', st.title); }  // 放完后手机又点了播放
+  cur = st;
+  applyWant(st);
+}
+async function report() {
+  if (cur.uri_seq < 0) return;
+  let actual = 'STOPPED';
+  if (v.ended) { actual = endTold ? 'STOPPED' : 'ENDED'; endTold = true; }  // “放完了”只说一次，免得手机点重播时又被叫停
+  else if (!v.paused && v.readyState >= 3) actual = 'PLAYING';
+  else if (cur.want === 'PLAYING') actual = 'TRANSITIONING';
+  else if (v.paused && v.currentTime > 0) actual = 'PAUSED_PLAYBACK';
+  try {
+    await fetch('/api/player/report', { method: 'POST', headers: { 'X-App': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ position: v.currentTime || 0, duration: isFinite(v.duration) ? v.duration : 0, actual,
+                             error: lastError, seq: cur.uri_seq }) });
+  } catch (_) {}
+}
+setInterval(tick, 500);
+setInterval(report, 1000);
+tick();
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+aiohttp
+qrcode
+pillow
+pyinstaller
+pywebview
+pystray

@@ -1,0 +1,10 @@
+# 打包成品，放在 Releases 里
+dist/
+build/
+*.spec
+# 投屏组件，从上游下载，见 README
+uxplay/
+__pycache__/
+*.log
+*.lnk
+.claude/

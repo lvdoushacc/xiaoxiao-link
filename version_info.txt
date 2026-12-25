@@ -1,0 +1,18 @@
+# 小小互联.exe 的文件属性（右键 → 属性 → 详细信息，任务管理器里也显示这个名字）
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=(1, 0, 0, 0), prodvers=(1, 0, 0, 0)),
+  kids=[
+    StringFileInfo([
+      StringTable('080404b0', [
+        StringStruct('FileDescription', '小小互联'),
+        StringStruct('ProductName', '小小互联'),
+        StringStruct('FileVersion', '1.0.0'),
+        StringStruct('ProductVersion', '1.0.0'),
+        StringStruct('OriginalFilename', '小小互联.exe'),
+        StringStruct('InternalName', '小小互联'),
+        StringStruct('LegalCopyright', '苹果手机投屏与传文件工具'),
+      ])
+    ]),
+    VarFileInfo([VarStruct('Translation', [0x0804, 1200])])
+  ]
+)

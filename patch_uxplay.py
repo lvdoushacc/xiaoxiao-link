@@ -1,0 +1,220 @@
+"""把投屏组件 uxplay-windows.exe 汉化成「小小互联投屏.exe」，原版不动。
+
+做法：界面文字在程序里是普通的以 0 结尾的字符串，把它们原地换成中文（UTF-8），
+新文字不能比原来的格子长（格子 = 原字符串 + 后面用来对齐的空白）。
+投屏组件（便携版，放在项目的 uxplay 文件夹）升级后重新运行一次：  python patch_uxplay.py
+"""
+import os
+import re
+import sys
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parent / "uxplay" / "uxplay-windows.exe"
+OUT_NAME = "小小互联投屏.exe"
+
+# 原文 -> 中文
+ZH = {
+    "System tray not available.": "系统托盘不可用。",
+    "Error": "错误",
+    "Quit": "退出",
+    "Restart": "重启",
+    "Restart the app or disconnect current session to apply new arguments.":
+        "重启投屏或断开当前连接后，新参数才会生效。",
+    "Please restart the uxplay-windows to apply changes.\n\n(Right click the tray icon to Quit.)":
+        "请重启投屏组件让设置生效。\n\n（右键托盘图标可以退出）",
+    "Server running": "投屏服务运行中",
+    "Server stopped": "投屏服务已停止",
+    "Enable Autostart": "开机自动启动",
+    "Disable Autostart": "关闭开机自启",
+    "Bonjour Service is required for discovery (mDNS). It is not installed.\n\nDo you want to install it now?":
+        "需要局域网发现服务，手机才能搜到电脑，但它还没安装。\n\n现在安装吗？",
+    "-n uxplay-windows -nh": "-n 小小互联 -nh",
+    "Bonjour Service Required": "需要发现服务",
+    "Bonjour Service is required. The application will now exit.": "缺少发现服务，程序即将退出。",
+    "Bonjour Service Missing": "缺少发现服务",
+    "Starting installation of 'Bonjour Service'. Follow any UAC prompt.":
+        "开始安装发现服务，弹出权限提示时请点“是”。",
+    "Installing Bonjour Service": "正在安装发现服务",
+    "Bonjour Service installed successfully.\nThe application will restart.": "发现服务安装成功。\n程序将重新启动。",
+    "Installation Complete": "安装完成",
+    "Failed to install 'Bonjour Service'.\n\nThe application will now exit.": "发现服务安装失败。\n\n程序即将退出。",
+    "Installation Failed": "安装失败",
+    "Session ended, restarting server to stay ready...": "连接已断开，正在重新准备…",
+    "Initializing...": "正在启动…",
+    "Enable Bluetooth Discovery": "启用蓝牙发现",
+    "Force Fullscreen (must select renderer)": "强制全屏（需先选渲染方式）",
+    "Video Renderer (Auto)": "渲染方式（自动）",
+    "Edit UxPlay Arguments (Advanced)": "编辑启动参数（高级）",
+    "List UxPlay arguments": "查看全部参数",
+    "License Information": "许可证信息",
+    "License file not found:": "找不到许可证文件：",
+    "AirPlay Video Stream": "小小互联投屏",
+    "Engine exited with code %1": "投屏引擎已退出（%1）",
+}
+# 只打印到调试输出、用户永远看不到的字符串：清空它们，腾出地方给放不下的中文
+DONORS = [
+    "found window to rename, setting new name...",
+    "Starting UxPlay engine with arguments:",
+    "Beacon didn't terminate, killing",
+    "Beacon stopped and cleaned up",
+    "Beacon process started watching:",
+    "Stopping beacon process",
+    "Unable to determine module directory",
+    "GetModuleFileNameW failed",
+    "onAirplayStarted()!",
+]
+# 托盘提示里显示的程序名（第二处；第一处是存设置用的文件夹名，不能改）
+APP_NAME_HIT = 2
+
+
+def slot(buf: bytearray, start: int, n: int) -> int:
+    """原字符串长度 n，加上后面全是 0 的对齐空白，返回能放下的最大字节数（留 1 个给结尾 0）。"""
+    end = start + n
+    while end < len(buf) and buf[end] == 0 and end - start < n + 32:
+        end += 1
+    return end - start - 1
+
+
+def ui_region(buf: bytearray) -> tuple[int, int]:
+    """界面文字都挤在托盘菜单文字附近，只在这一段里改，免得碰到别处同名的字符串。"""
+    a = buf.find(b"\0Enable Autostart\0")
+    if a < 0:
+        raise SystemExit("这个版本的投屏组件认不出来，没法汉化")
+    return a - 0x1000, a + 0x1000
+
+
+def find_cstr(buf: bytearray, text: str, nth: int = 1) -> int:
+    """在界面文字区里找到第 nth 个“前后都是 0”的完整字符串。"""
+    needle = text.encode()
+    lo, hi = ui_region(buf)
+    pos, hit = lo, 0
+    while (i := buf.find(needle, pos, hi)) != -1:
+        pos = i + 1
+        if (i == 0 or buf[i - 1] == 0) and buf[i + len(needle)] == 0:
+            hit += 1
+            if hit == nth:
+                return i
+    return -1
+
+
+class PE:
+    """够用就行的 PE 解析：文件偏移 <-> 内存地址（RVA）。"""
+
+    def __init__(self, buf: bytearray):
+        e = int.from_bytes(buf[0x3C:0x40], "little")
+        nsec = int.from_bytes(buf[e + 6:e + 8], "little")
+        opt = int.from_bytes(buf[e + 20:e + 22], "little")
+        self.secs = []
+        for k in range(nsec):
+            h = e + 24 + opt + 40 * k
+            name = bytes(buf[h:h + 8]).rstrip(b"\0").decode("ascii", "replace")
+            va, raw_size, raw_ptr = (int.from_bytes(buf[h + o:h + o + 4], "little") for o in (12, 16, 20))
+            self.secs.append((name, va, raw_ptr, raw_size))
+
+    def rva(self, off: int) -> int:
+        for _, va, ptr, size in self.secs:
+            if ptr <= off < ptr + size:
+                return va + off - ptr
+        raise ValueError(off)
+
+    def section(self, name: str):
+        return next((ptr, size, va) for n, va, ptr, size in self.secs if n == name)
+
+
+def refs_to(buf: bytearray, pe: PE, target_off: int) -> list[int]:
+    """找出代码里所有 `lea 寄存器, [rip+偏移]` 指向这个字符串的地方，返回偏移量字段的位置。"""
+    t_rva = pe.rva(target_off)
+    ptr, size, va = pe.section(".text")
+    hits = []
+    for m in re.finditer(rb"[\x48\x4c]\x8d", buf[ptr:ptr + size]):
+        p = ptr + m.start() + 3  # REX, 8D, ModRM 之后就是 4 字节偏移
+        if (buf[p - 1] & 0xC7) != 0x05:
+            continue
+        disp = int.from_bytes(buf[p:p + 4], "little", signed=True)
+        if va + (p - ptr) + 4 + disp == t_rva:
+            hits.append(p)
+    return hits
+
+
+def patch(src: Path) -> bytearray:
+    buf = bytearray(src.read_bytes())
+    pe = PE(buf)
+    jobs = [(en, find_cstr(buf, en), zh) for en, zh in ZH.items()]
+    jobs.append(("uxplay-windows", find_cstr(buf, "uxplay-windows", APP_NAME_HIT), "小小互联投屏"))
+    spare = []  # 原地改短后剩下的空格子 [起点, 终点)
+    later = []
+    for en, i, zh in jobs:
+        if i < 0:
+            print(f"  跳过（这一版里没有）：{en}")
+            continue
+        n, data = len(en.encode()), zh.encode()
+        cap = slot(buf, i, n)
+        if len(data) <= cap:
+            buf[i:i + n] = b"\0" * n
+            buf[i:i + len(data)] = data
+            spare.append([i + len(data) + 1, i + cap + 1])
+            print(f"  {en}  →  {zh}")
+        else:
+            later.append((en, i, zh))
+    for en in DONORS if later else []:
+        i = find_cstr(buf, en)
+        if i >= 0:
+            cap = slot(buf, i, len(en))
+            buf[i:i + len(en)] = b"\0" * len(en)  # 变成空字符串，调试输出里就是一行空的
+            spare.append([i + 1, i + cap + 1])
+    # 放不下的：写到别处的空格子里，再把程序里引用它的地方改指过去
+    for en, i, zh in later:
+        data = zh.encode() + b"\0"
+        box = next((b for b in spare if b[1] - b[0] >= len(data)), None)
+        refs = refs_to(buf, pe, i)
+        if not box or not refs:
+            print(f"  放不下，保留英文：{en}")
+            continue
+        new = box[0]
+        buf[new:new + len(data)] = data
+        box[0] += len(data)
+        delta = pe.rva(new) - pe.rva(i)
+        for p in refs:
+            disp = int.from_bytes(buf[p:p + 4], "little", signed=True) + delta
+            buf[p:p + 4] = disp.to_bytes(4, "little", signed=True)
+        print(f"  {en}  →  {zh}（搬家，改了 {len(refs)} 处引用）")
+    return buf
+
+
+def add_version_info(exe: Path):
+    from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct,
+                                                     StringTable, VarFileInfo, VarStruct, VSVersionInfo)
+    info = VSVersionInfo(
+        ffi=FixedFileInfo(filevers=(1, 0, 0, 0), prodvers=(1, 0, 0, 0)),
+        kids=[
+            StringFileInfo([StringTable("080404b0", [
+                StringStruct("FileDescription", "小小互联投屏"),
+                StringStruct("ProductName", "小小互联"),
+                StringStruct("FileVersion", "1.0.0"),
+                StringStruct("ProductVersion", "1.0.0"),
+                StringStruct("OriginalFilename", OUT_NAME),
+                StringStruct("LegalCopyright", "基于开源 UxPlay / uxplay-windows（GPL-3.0）"),
+            ])]),
+            VarFileInfo([VarStruct("Translation", [0x0804, 1200])]),
+        ],
+    )
+    from PyInstaller.utils.win32.versioninfo import write_version_info_to_executable
+    write_version_info_to_executable(str(exe), info)
+
+
+def main():
+    src = Path(sys.argv[1]) if len(sys.argv) > 1 else SRC
+    if not src.is_file():
+        sys.exit(f"没找到投屏组件：{src}\n请先把便携版解压到项目的 uxplay 文件夹")
+    dest = src.parent / OUT_NAME  # 放在原组件旁边，它要用同一个文件夹里的 DLL
+    print("汉化中：")
+    buf = patch(src)
+    tmp = dest.with_suffix(".tmp")
+    tmp.write_bytes(buf)
+    add_version_info(tmp)
+    os.replace(tmp, dest)
+    print("完成：" + str(dest))
+
+
+if __name__ == "__main__":
+    main()
