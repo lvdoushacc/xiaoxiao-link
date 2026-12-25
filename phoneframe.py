@@ -152,6 +152,20 @@ def _alpha(w: int, h: int, r: float) -> Image.Image:
     return img
 
 
+def _black(alpha: Image.Image) -> bytes:
+    """纯黑、只有透明度在变的一层，转成 Windows 要的像素。绝大多数行一模一样，一样的只转一次，整屏也只要十来毫秒。"""
+    w, h = alpha.size
+    raw, out, last, row = alpha.tobytes(), [], None, b""
+    for y in range(h):
+        line = raw[y * w:(y + 1) * w]
+        if line != last:
+            buf = bytearray(w * 4)
+            buf[3::4] = last = line
+            row = bytes(buf)
+        out.append(row)
+    return b"".join(out)
+
+
 # ---------------- 悬浮按钮条 ----------------
 BTN_W, BTN_H, PAD = 46, 34, 4  # 96 DPI 下的大小
 MIN, FULL, CLOSE = 0, 1, 2
@@ -271,51 +285,85 @@ class PhoneFrame:
         x, y, w, h = self.rect = rect
         if self._drawn:
             self._bar_on, self._bar_a, self._fade = False, 0.0, None
-            self._show(x, y, Image.new("L", (1, 1), 1))  # 缩成一个看不见的点；不能隐藏，否则收不到鼠标
+            self._tuck(x, y)
             self._drawn = None
         user32.SetWindowPos(self.target, None, x, y, w, h, NOZ_NOACT)
         user32.SetWindowRgn(self.target, _region(w, h, round(corner_radius(w, h), 1)), True)
         self._shape = None
 
+    def _picture(self) -> tuple[int, int, int, int]:
+        """画面窗口该占的位置。全屏时不铺满屏幕，只占画面本来的比例，剩下的黑边由盖层画：
+        铺满的话，有的电脑显卡会把画面直接拉宽到整个屏幕（比如 21:9 的显示器）。"""
+        x, y, w, h = self.rect
+        if not self.full:
+            return self.rect
+        vw, vh = self.video
+        k = min(w / vw, h / vh)
+        pw, ph = min(w, round(vw * k)), min(h, round(vh * k))
+        return x + (w - pw) // 2, y + (h - ph) // 2, pw, ph
+
     def _apply(self, rect):
         x, y, w, h = self.rect = rect
+        px, py, pw, ph = self._picture()
         style = user32.GetWindowLongPtrW(self.target, -16)
         bare = style & ~(WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX)
         if style != bare:
             user32.SetWindowLongPtrW(self.target, -16, bare)
         r = 0 if self.full else round(corner_radius(w, h), 1)
-        user32.SetWindowPos(self.target, None, x, y, w, h, NOZ_NOACT | (0x20 if style != bare else 0))
-        if self._shape != (w, h, r):
-            user32.SetWindowRgn(self.target, _region(w, h, r) if r else None, True)
-            self._shape = (w, h, r)
-        look = (w, h, r, round(self._bar_a, 2), self._hot, self.full)
-        if look != self._drawn:
-            self._paint(x, y, w, h, r)
+        look = (w, h, pw, ph, r, round(self._bar_a, 2), self._hot, self.full)
+        layer = self._paint(x, y, w, h, r) if look != self._drawn else None  # 先画好，画面窗口动了马上就能换上
+        if layer and self._drawn and self._drawn[-1] != self.full:
+            # 进出全屏：画面窗口变大小要一两百毫秒，这段时间不能让旧的手机黑框留在上面
+            if self.full:  # 先换上全屏的黑边，画面再在中间变大
+                self._show(x - GRAB, y - GRAB, *layer)
+                self._drawn, layer = look, None
+                user32.SetWindowRgn(self.target, None, True)
+                self._shape = (pw, ph, r)
+            else:  # 先收起全屏的黑边，画面缩好了再套上手机黑框
+                self._tuck(x, y)
+        user32.SetWindowPos(self.target, None, px, py, pw, ph, NOZ_NOACT | (0x20 if style != bare else 0))
+        if self._shape != (pw, ph, r):
+            user32.SetWindowRgn(self.target, _region(pw, ph, r) if r else None, True)
+            self._shape = (pw, ph, r)
+        if layer:
+            self._show(x - GRAB, y - GRAB, *layer)
             self._drawn = look
         else:
             user32.SetWindowPos(self.hwnd, None, x - GRAB, y - GRAB, 0, 0, NOZ_NOACT | 0x1)
         if not user32.IsWindowVisible(self.hwnd) and not user32.IsIconic(self.target):
             user32.ShowWindow(self.hwnd, 4)  # 显示但不抢焦点
 
-    def _paint(self, x, y, w, h, r):
-        a = _alpha(w, h, r) if r else Image.new("L", (w + 2 * GRAB, h + 2 * GRAB), 1)
-        color = None
-        if self._bar_a > 0:
-            bx, by, bw, bh = self._bar_rect()
-            pos = (bx - x + GRAB, by - y + GRAB)
-            *rgb, ba = _bar(self._scale(), self._hot, self.full).split()
-            if self._bar_a < 1:
-                ba = ba.point([round(v * self._bar_a) for v in range(256)])
-            a.paste(ImageChops.lighter(ba, a.crop((*pos, pos[0] + bw, pos[1] + bh))), pos)
-            color = [Image.new("L", a.size, 0) for _ in range(3)]
-            for dst, src in zip(color, reversed(rgb)):  # Windows 要的顺序是蓝绿红，并且先乘好透明度
-                dst.paste(ImageChops.multiply(src, ba), pos)
-        self._show(x - GRAB, y - GRAB, a, color)
+    def _tuck(self, x, y):
+        """把盖层缩成一个看不见的点；不能隐藏，否则收不到鼠标。"""
+        self._show(x, y, (1, 1), b"\0\0\0\1")
 
-    def _show(self, x, y, a, color=None):
-        zero = Image.new("L", a.size, 0)
-        data = Image.merge("RGBA", (*(color or (zero,) * 3), a)).tobytes()  # 除了按钮条都是纯黑，只有透明度在变
-        W, HH = a.size
+    def _paint(self, x, y, w, h, r) -> tuple:
+        """画好盖层，返回 (大小, 像素)，交给 _show 换上。"""
+        a = _alpha(w, h, r) if r else Image.new("L", (w + 2 * GRAB, h + 2 * GRAB), 1)
+        if self.full:  # 画面以外的地方涂成全黑
+            px, py, pw, ph = self._picture()
+            left, top = px - x + GRAB, py - y + GRAB
+            a.paste(255, (0, 0, *a.size))
+            a.paste(1, (left, top, left + pw, top + ph))
+        W = a.width
+        if self._bar_a <= 0:
+            return a.size, _black(a)
+        bx, by, bw, bh = self._bar_rect()
+        left, top = bx - x + GRAB, by - y + GRAB
+        *rgb, ba = _bar(self._scale(), self._hot, self.full).split()
+        if self._bar_a < 1:
+            ba = ba.point([round(v * self._bar_a) for v in range(256)])
+        under = a.crop((left, top, left + bw, top + bh))
+        # Windows 要的顺序是蓝绿红，并且先乘好透明度
+        tile = Image.merge("RGBA", (*(ImageChops.multiply(c, ba) for c in reversed(rgb)), ImageChops.lighter(ba, under))).tobytes()
+        data = bytearray(_black(a))
+        for k in range(bh):  # 把按钮条那一小块贴进去
+            at = ((top + k) * W + left) * 4
+            data[at:at + bw * 4] = tile[k * bw * 4:(k + 1) * bw * 4]
+        return a.size, bytes(data)
+
+    def _show(self, x, y, size, data):
+        W, HH = size
         bi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), W, -HH, 1, 32)
         bits, screen = _P(), user32.GetDC(None)
         dc = gdi32.CreateCompatibleDC(screen)
@@ -409,12 +457,12 @@ class PhoneFrame:
         r = wintypes.RECT()
         user32.GetWindowRect(self.target, ctypes.byref(r))
         now = (r.left, r.top, r.right - r.left, r.bottom - r.top)
-        if now != self.rect or user32.GetWindowLongPtrW(self.target, -16) & WS_CAPTION == WS_CAPTION:
+        if now != self._picture() or user32.GetWindowLongPtrW(self.target, -16) & WS_CAPTION == WS_CAPTION:
             self._apply(self.rect)
 
     def _look_green(self) -> bool:
         """读投屏窗口自己的画面，抽 64 个点看是不是整片绿：显卡解码失败时就是这个样子。"""
-        _, _, w, h = self.rect
+        _, _, w, h = self._picture()
         screen = user32.GetDC(None)
         dc = gdi32.CreateCompatibleDC(screen)
         bmp = gdi32.CreateCompatibleBitmap(screen, w, h)
@@ -545,10 +593,13 @@ class PhoneFrame:
         # 抓角：取鼠标离对角线最近的那一点，拉起来最顺手
         k = (nw * vw + nh * vh) / (vw * vw + vh * vh) if zx and zy else nw / vw if zx else nh / vh
         _, ay, aw, ah = monitor(x + w / 2, y + h / 2)
-        k = max(240 / max(vw, vh), min(k, aw / vw, ah / vh))
+        # 拉的时候对面那条边钉住不动，碰到屏幕上下边就不再变大；要是边拉边挪位置，画面会一直抖。
+        # 只拉左右时一般钉住上边；窗口已经贴着屏幕底了就钉住下边，往上长
+        pin_bottom = zy < 0 or zy == 0 and y + h >= ay + ah - 2
+        room = max(h, y + h - ay if pin_bottom else ay + ah - y)
+        k = max(240 / max(vw, vh), min(k, aw / vw, ah / vh, room / vh))
         nw, nh = round(vw * k), round(vh * k)
-        top = y + h - nh if zy < 0 else y
-        rect = (x + w - nw if zx < 0 else x, max(min(top, ay + ah - nh), ay), nw, nh)  # 拉大时上下也不出屏幕
+        rect = (x + w - nw if zx < 0 else x, y + h - nh if pin_bottom else y, nw, nh)
         if rect != self.rect:
             self._resize_live(rect)
 

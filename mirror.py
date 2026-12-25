@@ -124,6 +124,8 @@ def _kill_image(*images: str):
 
 # 解码：优先用显卡（处理器占用从百分之几降到接近 0，内存省一半多）；显卡不支持、或者出现过整片绿屏的电脑用 -avdec（处理器）。
 # -vsync no：画面解出来就马上显示，不再等声音对齐，延迟更低。
+# 前面再加一个 -vsync 200：声音比该放的时间晚 0.2 秒放（后面的 no 只关掉画面的对齐，这个数还在）。
+#   这 0.2 秒就是余粮，丢包、网络抖动时不断音。只对 patch_uxplay.py 改过的组件有用。
 # -fps 60：默认只要 30 帧；60 帧是苹果投屏的上限，120Hz 的手机也只发到 60。
 # -h265 和 -s：默认只向手机要 1080 高的画面，放大就发虚；高过 1080 时 iPhone 要用 H.265 才肯发。
 # 显卡解码时直接要 2160（4K）高：比窗口大，缩小着显示，小字边缘更干净。处理器解码吃力，只按显示器的高度要。
@@ -137,7 +139,7 @@ def _fixed_args(gpu: bool) -> list[str]:
     except OSError:
         pass
     h = 2160 if gpu else max(1080, min(2160, max(heights, default=1080))) // 2 * 2
-    return ["-nh", "-vd d3d12h264dec" if gpu else "-avdec", "-vsync no", "-h265", "-fps 60", f"-s {round(h * 16 / 9 / 2) * 2}x{h}"]
+    return ["-nh", "-vd d3d12h264dec" if gpu else "-avdec", "-vsync 200", "-vsync no", "-h265", "-fps 60", f"-s {round(h * 16 / 9 / 2) * 2}x{h}"]
 
 
 
