@@ -145,10 +145,13 @@ class FrontWatcher:
 
     video_size：返回手机画面的真实 (宽, 高)。给了它，窗口就做成 iPhone 屏幕的样子（见 phoneframe.py）：
     大圆角、没有黑边、锁手机比例，手机横过来窗口也跟着横。
+    streaming：给它进程号，回答手机是不是还在传画面。手机停止镜像后组件有时不关窗口，画面就冻在那里，由我们来关。
     load_view/save_view：记住 (中心x, 中心y, 长边)，下次照着摆。"""
 
     def __init__(self, titles, exe_names, on_log=None, classes=(), video_size=None, load_view=None, save_view=None,
-                 hide_tray=False, on_green=None):
+                 hide_tray=False, on_green=None, streaming=None):
+        self.streaming = streaming
+        self._live, self._next = {}, {}  # 窗口 -> 手机最后一次还在传画面的时间、下次什么时候再查
         self.on_green = on_green
         self.hide_tray, self._trays = hide_tray, set()
         self.titles = set(titles)
@@ -226,6 +229,21 @@ class FrontWatcher:
 
         user32.EnumWindows(cb, 0)
 
+    def _close_if_stopped(self, hwnd):
+        """传过画面、后来连续 1 秒多没在传了，就把窗口关掉。没见它传过的不动，免得误关刚出来的窗口。"""
+        now = time.monotonic()
+        if now < self._next.get(hwnd, 0):
+            return
+        self._next[hwnd] = now + 0.4  # 一秒查两三次就够
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if self.streaming(pid.value):
+            self._live[hwnd] = now
+        elif now - self._live.get(hwnd, now) > 1.2:
+            self._live.pop(hwnd)
+            user32.PostMessageW(hwnd, 0x10, 0, 0)  # 和点窗口上的“关闭”一样，组件会自己重新准备好
+            self.on_log("手机停止了镜像，投屏窗口已关闭")
+
     def _tick(self):
         if self.hide_tray:
             self._hide_tray()
@@ -234,7 +252,11 @@ class FrontWatcher:
         for hwnd in list(self.frames):
             if user32.IsWindow(hwnd):
                 self._shape(hwnd)
+                if self.streaming:
+                    self._close_if_stopped(hwnd)
             else:
+                self._live.pop(hwnd, None)
+                self._next.pop(hwnd, None)
                 frame = self.frames.pop(hwnd)
                 if frame:
                     frame.close()

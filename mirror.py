@@ -68,6 +68,30 @@ def video_size() -> tuple[int, int] | None:
     return (w, h) if w and h else None
 
 
+def streaming(pid: int) -> bool:
+    """手机是不是还在往投屏组件传画面。传画面时手机连着两个端口（一个说话、一个传画面），停止镜像后就不到两个了。"""
+    iphlp, ports = ctypes.WinDLL("iphlpapi"), set()
+    # (IPv4 / IPv6，每行多长，状态、对方地址、本机端口、进程号各在第几个字节)
+    for family, row, state, remote, size, port, owner in ((2, 24, 0, 12, 4, 8, 20), (23, 56, 48, 24, 16, 20, 52)):
+        need = wintypes.DWORD(0)
+        iphlp.GetExtendedTcpTable(None, ctypes.byref(need), False, family, 5, 0)
+        for _ in range(3):  # 两次调用之间连接可能变多，不够大就再来
+            buf = ctypes.create_string_buffer(need.value + 1024)
+            need = wintypes.DWORD(len(buf))
+            err = iphlp.GetExtendedTcpTable(buf, ctypes.byref(need), False, family, 5, 0)
+            if err != 122:
+                break
+        if err:
+            raise ctypes.WinError(err)
+        num = lambda at: int.from_bytes(buf.raw[at:at + 4], "little")  # noqa: B023,E731
+        for at in range(4, 4 + num(0) * row, row):
+            addr = buf.raw[at + remote:at + remote + size]
+            local = addr[0] == 127 if size == 4 else addr == bytes(15) + b"\1" or addr[:13] == bytes(10) + b"\xff\xff\x7f"
+            if num(at + owner) == pid and num(at + state) == 5 and not local:  # 5 = 连着
+                ports.add(num(at + port))
+    return len(ports) >= 2
+
+
 class _PROCESSENTRY32(ctypes.Structure):
     _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("pid", wintypes.DWORD),
                 ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),

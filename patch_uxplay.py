@@ -2,6 +2,7 @@
 
 做法：界面文字在程序里是普通的以 0 结尾的字符串，把它们原地换成中文（UTF-8），
 新文字不能比原来的格子长（格子 = 原字符串 + 后面用来对齐的空白）。
+声音也在这里修：组件本来是手机的声音来一点放一点，网络一抖就断；改成按手机给的时间播放（见 steady_sound）。
 投屏组件（便携版，放在项目的 uxplay 文件夹）升级后重新运行一次：  python patch_uxplay.py
 """
 import ctypes
@@ -138,6 +139,25 @@ def refs_to(buf: bytearray, pe: PE, target_off: int) -> list[int]:
     return hits
 
 
+def steady_sound(buf: bytearray, pe: PE, spare: list):
+    """画面和声音原本共用 -vsync 一个开关。我们用 -vsync no 让画面一到就显示，结果声音也变成一到就放，
+    没有余粮，无线网稍微一抖就断音。手机其实提前约 0.25 秒把声音发过来，还写好了每一段该什么时候放，
+    照着放就有余粮，和画面也对得更齐。
+    做法：程序调用 audio_renderer_init(…, &audio_sync, &video_sync, …) 时，把最后这个地址改指向一个永远是 1 的字节，
+    于是只有声音按时间播放，画面不受影响。"""
+    # lea r9,[video_sync]; lea r8,[audio_sync]; mov rcx,[render_logger]; mov [rsp+20h],rax; call audio_renderer_init
+    hits = list(re.finditer(rb"\x4c\x8d\x0d(....)\x4c\x8d\x05....\x48\x8b\x0d....\x48\x89\x44\x24\x20\xe8", buf, re.S))
+    box = next((b for b in spare if b[1] - b[0] >= 2), None)
+    if len(hits) != 1 or not box:
+        raise SystemExit("这个版本的投屏组件认不出声音开关，没法修断音")
+    p = hits[0].start(1)
+    buf[box[0]] = 1
+    disp = pe.rva(box[0]) - (pe.rva(p) + 4)
+    box[0] += 2  # 1 后面留一个 0
+    buf[p:p + 4] = disp.to_bytes(4, "little", signed=True)
+    print("  声音：改成按手机给的时间播放")
+
+
 def patch(src: Path) -> bytearray:
     buf = bytearray(src.read_bytes())
     pe = PE(buf)
@@ -180,6 +200,7 @@ def patch(src: Path) -> bytearray:
             disp = int.from_bytes(buf[p:p + 4], "little", signed=True) + delta
             buf[p:p + 4] = disp.to_bytes(4, "little", signed=True)
         print(f"  {en}  →  {zh}（搬家，改了 {len(refs)} 处引用）")
+    steady_sound(buf, pe, spare)
     return buf
 
 
@@ -187,13 +208,13 @@ def add_version_info(exe: Path):
     from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct,
                                                      StringTable, VarFileInfo, VarStruct, VSVersionInfo)
     info = VSVersionInfo(
-        ffi=FixedFileInfo(filevers=(1, 0, 1, 0), prodvers=(1, 0, 1, 0)),
+        ffi=FixedFileInfo(filevers=(1, 0, 2, 0), prodvers=(1, 0, 2, 0)),
         kids=[
             StringFileInfo([StringTable("080404b0", [
                 StringStruct("FileDescription", "小小互联投屏"),
                 StringStruct("ProductName", "小小互联"),
-                StringStruct("FileVersion", "1.0.1"),
-                StringStruct("ProductVersion", "1.0.1"),
+                StringStruct("FileVersion", "1.0.2"),
+                StringStruct("ProductVersion", "1.0.2"),
                 StringStruct("OriginalFilename", OUT_NAME),
                 StringStruct("LegalCopyright", "基于开源 UxPlay / uxplay-windows（GPL-3.0）"),
             ])]),

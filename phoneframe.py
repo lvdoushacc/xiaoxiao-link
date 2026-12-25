@@ -537,17 +537,18 @@ class PhoneFrame:
         px, py = _cursor()
         dx, dy = px - sx, py - sy
         if not zx and not zy:
-            ax, ay, aw, ah = monitor(px, py)  # 至少留 60 像素在屏幕里，免得找不回来
-            self._apply((min(max(x + dx, ax + 60 - w), ax + aw - 60), min(max(y + dy, ay), ay + ah - 60), w, h))
+            ax, ay, aw, ah = monitor(px, py)  # 左右可以移出屏幕，至少留 60 像素免得找不回来；上下都拦住
+            self._apply((min(max(x + dx, ax + 60 - w), ax + aw - 60), max(min(y + dy, ay + ah - h), ay), w, h))
             return
         vw, vh = self.video
         nw, nh = w + dx * zx, h + dy * zy
         # 抓角：取鼠标离对角线最近的那一点，拉起来最顺手
         k = (nw * vw + nh * vh) / (vw * vw + vh * vh) if zx and zy else nw / vw if zx else nh / vh
-        _, _, aw, ah = monitor(x + w / 2, y + h / 2)
+        _, ay, aw, ah = monitor(x + w / 2, y + h / 2)
         k = max(240 / max(vw, vh), min(k, aw / vw, ah / vh))
         nw, nh = round(vw * k), round(vh * k)
-        rect = (x + w - nw if zx < 0 else x, y + h - nh if zy < 0 else y, nw, nh)
+        top = y + h - nh if zy < 0 else y
+        rect = (x + w - nw if zx < 0 else x, max(min(top, ay + ah - nh), ay), nw, nh)  # 拉大时上下也不出屏幕
         if rect != self.rect:
             self._resize_live(rect)
 

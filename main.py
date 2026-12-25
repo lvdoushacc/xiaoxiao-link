@@ -39,7 +39,7 @@ from PIL import Image
 
 import phoneframe
 from dlna import Renderer
-from mirror import GUI_NAMES, Mirror, adapters, bonjour_installed, find_uxplay, gpu_ok, video_size
+from mirror import GUI_NAMES, Mirror, adapters, bonjour_installed, find_uxplay, gpu_ok, streaming, video_size
 from server import FileServer, network, resource_dir
 from winfront import FrontWatcher, bring_to_front, find_windows
 
@@ -103,7 +103,7 @@ class App:
         self.front = FrontWatcher({"小小互联投屏", "AirPlay Video Stream"}, GUI_NAMES, on_log=self.add_log,
                                   classes={"GstD3D12Hwnd", "GstD3D11Hwnd"},  # 视频窗口一建好就认出来，不等它改名
                                   video_size=video_size, load_view=lambda: self.cfg.get("mirror_view"),
-                                  save_view=self._save_mirror_view, hide_tray=True,
+                                  save_view=self._save_mirror_view, hide_tray=True, streaming=streaming,
                                   on_green=lambda: threading.Thread(target=self.on_green, daemon=True).start())
         # APP 投屏（DLNA）：电脑假装成一台叫「小小互联」的电视
         if not self.cfg.get("dlna_udn"):
