@@ -1,6 +1,6 @@
 ﻿; 小小互联的安装包。先打包出 dist\小小互联，再用 Inno Setup 编译（build.ps1 会一起做好）
 #define Name "小小互联"
-#define Version "1.0.0"
+#define Version "1.0.1"
 
 [Setup]
 AppId={{B7C2E0D4-6A35-4F1B-9C58-2F0E61A7D913}

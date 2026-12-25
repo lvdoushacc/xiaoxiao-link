@@ -84,7 +84,7 @@ python main.py
 | `dlna.py` | APP 投屏（DLNA） |
 | `server.py` | 传文件，识别无线网 |
 | `web/` | 界面：`app.html` 软件、`index.html` 手机网页、`player.html` 播放器 |
-| `patch_uxplay.py` | 给投屏组件做汉化版 |
+| `patch_uxplay.py` | 给投屏组件做汉化版、换图标 |
 | `make_icon.py` | 生成图标 `icon.ico` |
 | `build.ps1`、`version_info.txt`、`installer/` | 打包成 exe 和安装包 |
 
@@ -92,7 +92,7 @@ python main.py
 
 ## 用到的开源项目
 
-- [uxplay-windows](https://github.com/leapbtw/uxplay-windows) 和 [UxPlay](https://github.com/FDH2/UxPlay)（GPL-3.0）：接收屏幕镜像。安装包里带了原版，和一份只把界面文字换成中文的版本，改法全在 [`patch_uxplay.py`](patch_uxplay.py)
+- [uxplay-windows](https://github.com/leapbtw/uxplay-windows) 和 [UxPlay](https://github.com/FDH2/UxPlay)（GPL-3.0）：接收屏幕镜像。安装包里带了原版，和一份把界面文字换成中文、图标换成小小互联的版本，改法全在 [`patch_uxplay.py`](patch_uxplay.py)
 - [mDNSResponder](https://github.com/apple-oss-distributions/mDNSResponder)（Apache-2.0）、[GStreamer](https://gstreamer.freedesktop.org/)（LGPL）：随投屏组件一起提供
 - [hls.js](https://github.com/video-dev/hls.js)（Apache-2.0）：播放器
 

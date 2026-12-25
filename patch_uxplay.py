@@ -1,9 +1,10 @@
-"""把投屏组件 uxplay-windows.exe 汉化成「小小互联投屏.exe」，原版不动。
+"""把投屏组件 uxplay-windows.exe 汉化成「小小互联投屏.exe」，并换上小小互联的 logo，原版不动。
 
 做法：界面文字在程序里是普通的以 0 结尾的字符串，把它们原地换成中文（UTF-8），
 新文字不能比原来的格子长（格子 = 原字符串 + 后面用来对齐的空白）。
 投屏组件（便携版，放在项目的 uxplay 文件夹）升级后重新运行一次：  python patch_uxplay.py
 """
+import ctypes
 import os
 import re
 import sys
@@ -11,6 +12,7 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parent / "uxplay" / "uxplay-windows.exe"
 OUT_NAME = "小小互联投屏.exe"
+ICON = Path(__file__).resolve().parent / "icon.ico"  # make_icon.py 生成的小房子
 
 # 原文 -> 中文
 ZH = {
@@ -185,13 +187,13 @@ def add_version_info(exe: Path):
     from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct,
                                                      StringTable, VarFileInfo, VarStruct, VSVersionInfo)
     info = VSVersionInfo(
-        ffi=FixedFileInfo(filevers=(1, 0, 0, 0), prodvers=(1, 0, 0, 0)),
+        ffi=FixedFileInfo(filevers=(1, 0, 1, 0), prodvers=(1, 0, 1, 0)),
         kids=[
             StringFileInfo([StringTable("080404b0", [
                 StringStruct("FileDescription", "小小互联投屏"),
                 StringStruct("ProductName", "小小互联"),
-                StringStruct("FileVersion", "1.0.0"),
-                StringStruct("ProductVersion", "1.0.0"),
+                StringStruct("FileVersion", "1.0.1"),
+                StringStruct("ProductVersion", "1.0.1"),
                 StringStruct("OriginalFilename", OUT_NAME),
                 StringStruct("LegalCopyright", "基于开源 UxPlay / uxplay-windows（GPL-3.0）"),
             ])]),
@@ -200,6 +202,54 @@ def add_version_info(exe: Path):
     )
     from PyInstaller.utils.win32.versioninfo import write_version_info_to_executable
     write_version_info_to_executable(str(exe), info)
+
+
+def replace_icon(exe: Path, ico: Path):
+    """删掉程序里原来的图标，换成 ico 里的。"""
+    from win32ctypes.pywin32 import win32api  # 装 PyInstaller 时自带
+    RT_ICON, RT_GROUP_ICON = 3, 14
+    old = []
+    h = win32api.LoadLibraryEx(str(exe), 0, 2)  # 2 = 只当数据读，不运行
+    try:
+        for kind in (RT_ICON, RT_GROUP_ICON):
+            for name in win32api.EnumResourceNames(h, kind):
+                old += [(kind, name, lang) for lang in win32api.EnumResourceLanguages(h, kind, name)]
+    finally:
+        win32api.FreeLibrary(h)
+
+    data = ico.read_bytes()
+    count = int.from_bytes(data[4:6], "little")
+    group = bytearray(data[:6])
+    images = []
+    for k in range(count):  # ico 里每张图的目录 16 字节：前 12 字节照搬，最后 4 字节从“文件位置”换成“图标编号”
+        e = data[6 + 16 * k:22 + 16 * k]
+        size, pos = int.from_bytes(e[8:12], "little"), int.from_bytes(e[12:16], "little")
+        images.append(data[pos:pos + size])
+        group += e[:12] + (k + 1).to_bytes(2, "little")
+
+    # win32api.UpdateResource 不能传空数据（删除），所以直接调用系统接口
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.BeginUpdateResourceW.restype = ctypes.c_void_p
+    k32.BeginUpdateResourceW.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
+    k32.UpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ushort, ctypes.c_char_p, ctypes.c_uint]
+    k32.EndUpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+
+    def check(ok):
+        if not ok:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return ok
+
+    def put(kind, name, lang, blob):  # blob 为 None 就是删除；名字可能是编号，也可能是文字
+        text = ctypes.create_unicode_buffer(name) if isinstance(name, str) else None
+        check(k32.UpdateResourceW(u, kind, ctypes.addressof(text) if text else name, lang, blob, len(blob or b"")))
+
+    u = check(k32.BeginUpdateResourceW(str(exe), 0))
+    for kind, name, lang in old:
+        put(kind, name, lang, None)
+    for k, img in enumerate(images):
+        put(RT_ICON, k + 1, 0, img)
+    put(RT_GROUP_ICON, 1, 0, bytes(group))
+    check(k32.EndUpdateResourceW(u, 0))
 
 
 def main():
@@ -212,7 +262,11 @@ def main():
     tmp = dest.with_suffix(".tmp")
     tmp.write_bytes(buf)
     add_version_info(tmp)
+    replace_icon(tmp, ICON)
     os.replace(tmp, dest)
+    tray_icon = src.parent / "resources" / "icon.ico"  # 组件自己的托盘图标是单独一个文件
+    if tray_icon.is_file():
+        tray_icon.write_bytes(ICON.read_bytes())
     print("完成：" + str(dest))
 
 
